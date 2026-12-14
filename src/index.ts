@@ -187,6 +187,23 @@ async function guardedCall<T>(fn: () => Promise<T>): Promise<T> {
   return fn();
 }
 
+// The Tasks API returns at most `maxResults` items per call (default 20) and a
+// `nextPageToken` when more exist. Follow the token so lists are never truncated.
+async function listAllPages<T>(
+  fetchPage: (
+    pageToken?: string,
+  ) => Promise<{ data: { items?: T[]; nextPageToken?: string | null } }>,
+): Promise<T[]> {
+  const out: T[] = [];
+  let pageToken: string | undefined;
+  do {
+    const res = await guardedCall(() => fetchPage(pageToken));
+    out.push(...(res.data.items ?? []));
+    pageToken = res.data.nextPageToken ?? undefined;
+  } while (pageToken);
+  return out;
+}
+
 function formatError(e: unknown): string {
   if (e instanceof Error) return e.message;
   return String(e);
@@ -349,8 +366,10 @@ server.registerTool(
   },
   async () => {
     try {
-      const res = await guardedCall(() => tasksApi.tasklists.list());
-      const lists = (res.data.items ?? []).map((l) => ({
+      const all = await listAllPages((pageToken) =>
+        tasksApi.tasklists.list({ maxResults: 100, pageToken }),
+      );
+      const lists = all.map((l) => ({
         id: l.id,
         title: l.title,
         updated: l.updated,
@@ -472,15 +491,17 @@ server.registerTool(
   },
   async ({ tasklist, showCompleted, showHidden, showDeleted }) => {
     try {
-      const res = await guardedCall(() =>
+      const all = await listAllPages((pageToken) =>
         tasksApi.tasks.list({
           tasklist,
           showCompleted: showCompleted ?? true,
           showHidden: showHidden ?? false,
           showDeleted: showDeleted ?? false,
+          maxResults: 100,
+          pageToken,
         }),
       );
-      const items = (res.data.items ?? []).map((t) => ({
+      const items = all.map((t) => ({
         id: t.id,
         title: t.title,
         status: t.status,
